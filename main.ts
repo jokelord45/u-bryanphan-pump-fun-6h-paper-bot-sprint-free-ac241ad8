@@ -37,9 +37,15 @@ const MAX_DRAWDOWN_FROM_PEAK = 0.12;
 
 // ---- exits ---------------------------------------------------------------
 const STOP_LOSS = -0.18;
-const TAKE_PROFIT = 0.4;
-const TRAIL_ARM = 0.25; // trailing stop arms at +25%
-const TRAIL_GIVEBACK = 0.12; // ...and exits 12% below the peak value
+// Take profit a touch earlier (+35% instead of +40%) and arm the trailing
+// stop sooner (+22%) with a tighter giveback (10% instead of 12%): on
+// bonding curves the move from +25% to +40% is usually one or two large
+// buys, and the reversal after it tends to be faster than a batch tick,
+// so banking the gain / locking in ~+10% worst case beats holding out for
+// the extra 5% and round-tripping to the momentum-flip exit.
+const TAKE_PROFIT = 0.35;
+const TRAIL_ARM = 0.22; // trailing stop arms at +22%
+const TRAIL_GIVEBACK = 0.1; // ...and exits 10% below the peak value
 const MAX_HOLD_SLOTS = 2_700; // ~18 min
 const MAX_HOLD_WINNER_SLOTS = 5_400; // ~36 min while in profit
 
@@ -284,8 +290,17 @@ await runBot({
         if (flow.buyers < minBuyers) continue;
         if (flow.buyShare < minShare) continue;
         if (flow.buyVol < minVol) continue;
-        if (flow.momentum < minMom || flow.momentum > MAX_MOMENTUM) continue;
-        if (flow.biggestBuyShare > MAX_SINGLE_BUY_SHARE && !desperate) continue;
+        // Late-window relaxation lowers the *entry* bars (trades/buyers/
+        // share/volume/momentum) to keep round trips coming, but it must
+        // not relax the exhaustion guards: a coin already up >90% in the
+        // window late in the session has little time left to recover from
+        // a reversal before FORCE_EXIT_AFTER, and a single wallet carrying
+        // >50% of buy volume can dump into our exit. So when lateRelax is
+        // on, cap momentum tighter and demand broader flow instead.
+        const maxMom = lateRelax && !desperate ? 0.9 : MAX_MOMENTUM;
+        const maxSingle = lateRelax && !desperate ? 0.5 : MAX_SINGLE_BUY_SHARE;
+        if (flow.momentum < minMom || flow.momentum > maxMom) continue;
+        if (flow.biggestBuyShare > maxSingle && !desperate) continue;
 
         const cap = state.maxBuyLamports(mint);
         if (cap < MIN_STAKE) continue;
